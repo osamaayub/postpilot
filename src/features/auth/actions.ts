@@ -20,7 +20,7 @@ export async function signup(_: AuthState, formData: FormData): Promise<AuthStat
   const user = await userRepository.create({ name: parsed.data.name, email: parsed.data.email, passwordHash: await hashPassword(parsed.data.password) });
   if (!user) return { status: "error", message: "An account with this email already exists", fields: echo(formData) };
   logger.info("user.signup", { userId: user.id });
-  await createSession(user.id);
+  await createSession(user.id, 0); // a new account starts at version 0
   redirect("/write");
 }
 
@@ -32,13 +32,22 @@ export async function login(_: AuthState, formData: FormData): Promise<AuthState
     logger.warn("user.login_failed");
     return { status: "error", message: "Wrong email or password", fields: echo(formData) };
   }
-  await createSession(creds.id);
+  await createSession(creds.id, creds.sessionVersion);
   redirect("/write");
 }
 
 export async function logout() {
   await destroySession();
   redirect("/");
+}
+
+/** Raise the session version: every copy of every token, on every device, stops working. */
+export async function logoutEverywhere() {
+  const user = await getCurrentUser();
+  await userRepository.bumpSessionVersion(user.id);
+  logger.info("user.logout_everywhere", { userId: user.id });
+  await destroySession();
+  redirect("/login");
 }
 
 export type ProfileState = ActionState<{ name: string; headline: string; defaultTone: string; defaultLength: string }>;
