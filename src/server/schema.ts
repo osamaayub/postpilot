@@ -9,6 +9,9 @@ export const users = pgTable("users", {
   headline: text("headline"),
   defaultTone: text("default_tone").notNull().default("practical"),
   defaultLength: text("default_length").notNull().default("medium"),
+  // Goes up by one on "log out of every device". Every session token carries the number it was
+  // issued with, so raising it makes all older tokens worthless at once.
+  sessionVersion: integer("session_version").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
