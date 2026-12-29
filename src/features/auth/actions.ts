@@ -2,12 +2,17 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import type { ActionState } from "@/lib/result";
 import { logger } from "@/lib/logger";
+import { getDb } from "@/server/db";
+import { canSendEmail } from "@/server/email";
 import { ProfileSchema } from "./profile";
-import { LoginSchema, SignupSchema } from "./schemas";
+import { ForgotPasswordSchema, LoginSchema, ResetPasswordSchema, SignupSchema } from "./schemas";
 import { getCurrentUser } from "./server/current-user";
 import { hashPassword, verifyPassword } from "./server/password";
+import { passwordResetStore } from "./server/password-reset";
+import { sendResetEmail } from "./server/reset-email";
 import { createSession, destroySession } from "./server/session";
 import { userRepository } from "./server/user-repository";
 
@@ -48,6 +53,36 @@ export async function logoutEverywhere() {
   logger.info("user.logout_everywhere", { userId: user.id });
   await destroySession();
   redirect("/login");
+}
+
+export type ForgotState = ActionState<{ email: string }>;
+
+/** Same answer, in the same time, whether or not the account exists: the lookup and the email run after the response. */
+export async function requestPasswordReset(_: ForgotState, formData: FormData): Promise<ForgotState> {
+  const fields = { email: String(formData.get("email") ?? "") };
+  const parsed = ForgotPasswordSchema.safeParse(fields);
+  if (!parsed.success) return { status: "error", message: parsed.error.issues[0].message, fields };
+  if (!canSendEmail()) {
+    logger.error("email.not_configured", { note: "Set RESEND_API_KEY and APP_URL to turn on password resets" });
+    return { status: "error", message: "Password reset is not available right now. Please try again later.", fields };
+  }
+  after(() => sendResetEmail(parsed.data.email));
+  return { status: "success", message: `If ${parsed.data.email} has an account, a reset link is on its way. It expires in 30 minutes. Nothing after a couple of minutes? Check your spam folder, then ask again.` };
+}
+
+export type ResetState = ActionState;
+
+export async function resetPassword(_: ResetState, formData: FormData): Promise<ResetState> {
+  const parsed = ResetPasswordSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { status: "error", message: parsed.error.issues[0].message };
+  const resets = passwordResetStore(await getDb());
+  const expired: ResetState = { status: "error", message: "This link has expired or was already used. Send a new one below." };
+  if (!(await resets.isValid(parsed.data.token))) return expired; // skip the slow hash for junk tokens
+  const userId = await resets.consume(parsed.data.token, await hashPassword(parsed.data.password));
+  if (!userId) return expired;
+  logger.info("user.password_reset", { userId });
+  await destroySession();
+  redirect("/login?reset=1");
 }
 
 export type ProfileState = ActionState<{ name: string; headline: string; defaultTone: string; defaultLength: string }>;

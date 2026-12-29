@@ -11,4 +11,5 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS default_length text NOT NULL DEFAULT 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version integer NOT NULL DEFAULT 0
 CREATE INDEX IF NOT EXISTS posts_user_created_idx ON posts (user_id, created_at)
 CREATE TABLE IF NOT EXISTS usage (user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE, day date NOT NULL, count integer NOT NULL DEFAULT 0, PRIMARY KEY (user_id, day))
+CREATE TABLE IF NOT EXISTS password_resets (user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, token_hash text NOT NULL UNIQUE, expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now())
 `;
