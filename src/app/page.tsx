@@ -42,7 +42,7 @@ export default async function Home() {
           </nav>
           <div className="flex items-center gap-2">
             <Link href="/login" className="btn btn-quiet">Sign in</Link>
-            <Link href={primary.href} className="btn btn-primary hidden sm:inline-flex">Get started</Link>
+            <Link href="/signup" className="btn btn-primary">Sign up</Link>
           </div>
         </div>
       </header>

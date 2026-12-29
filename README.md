@@ -67,6 +67,7 @@ It is also a **reference project** for building a production-style AI feature in
 | **Writing stats** | Posts written, posts this week, average score and favourite tone, on the History page |
 | **Fair daily limit** | 10 posts per user per day (configurable), enforced by one atomic PostgreSQL upsert. A failed or stopped generation gives the credit back |
 | **Auth** | Email and password sign-up with bcrypt, a signed JWT in an `httpOnly` cookie, and a server-side check on every page, action and API call |
+| **Forgot password** | An emailed link that works once, expires in 30 minutes and signs out every device |
 | **Zero-setup demo** | No database? It runs on PGlite (PostgreSQL compiled to WebAssembly) with a demo account. No OpenAI key? A free demo writer streams a sample post |
 | **Dark mode and phones** | Follows the system theme; responsive layout with a bottom tab bar on small screens |
 
@@ -140,6 +141,9 @@ docker run -d --name postpilot-db -e POSTGRES_PASSWORD=postpilot -e POSTGRES_DB=
 | `OPENAI_API_KEY` | No | demo writer | Turns on real AI. Read only on the server |
 | `OPENAI_MODEL` | No | `gpt-5-mini` | Model used for posts |
 | `DAILY_POST_LIMIT` | No | `10` | Posts per user per day |
+| `RESEND_API_KEY` | For password resets in production | | Sends the reset email through [Resend](https://resend.com). In development, the link is printed in the terminal instead |
+| `EMAIL_FROM` | No | `PostPilot <onboarding@resend.dev>` | The sender. Its domain must be verified in Resend; the default only reaches your own Resend address |
+| `APP_URL` | In production, except on Vercel | Vercel production domain, or `http://localhost:3000` in development | Public address used in emailed links |
 
 All variables are validated with Zod on first use ([`src/lib/env.ts`](src/lib/env.ts)), so a typo fails fast with a clear message.
 
@@ -244,12 +248,13 @@ RETURNING count;   -- no row back = limit reached
 
 ## 🗄 Database
 
-Three tables, created automatically on the first request.
+Four tables, created automatically on the first request.
 
 ```mermaid
 erDiagram
   users ||--o{ posts : writes
   users ||--o{ usage : "uses credits"
+  users ||--o| password_resets : "asks for"
   users {
     uuid id PK
     text name
@@ -275,6 +280,12 @@ erDiagram
     uuid user_id PK,FK
     date day PK
     int count
+  }
+  password_resets {
+    uuid user_id PK,FK
+    text token_hash UK
+    timestamptz expires_at
+    timestamptz created_at
   }
 ```
 
@@ -315,6 +326,7 @@ Closing the connection early (the **Stop** button) cancels the AI call and refun
 | Action | File | Does |
 | --- | --- | --- |
 | `signup`, `login`, `logout` | [`features/auth/actions.ts`](src/features/auth/actions.ts) | Account and session |
+| `requestPasswordReset`, `resetPassword` | [`features/auth/actions.ts`](src/features/auth/actions.ts) | Email a reset link, save the new password |
 | `updatePost(id, body)` | [`features/posts/actions.ts`](src/features/posts/actions.ts) | Edit your own post |
 | `deletePost(id)` | [`features/posts/actions.ts`](src/features/posts/actions.ts) | Delete your own post |
 
@@ -325,6 +337,8 @@ src/
   app/
     page.tsx                     Landing page
     (auth)/login, signup         Auth pages
+    (auth)/forgot-password       Ask for a reset link
+    (auth)/reset-password        Choose a new password
     (app)/layout.tsx             Signed-in shell: header, nav, mobile tab bar
     (app)/write, history         The app
     (app)/settings               Profile: name, headline, defaults
@@ -366,6 +380,7 @@ scripts/screenshots.mjs          Captures the README images from the running app
 ## 🛡 Security
 
 - Passwords hashed with bcrypt (12 rounds); failed logins take the same time whether or not the email exists
+- Reset links are single-use, last 30 minutes and are stored only as a SHA-256 hash; the form gives the same answer whether or not the email exists
 - Sessions are signed JWTs in `httpOnly`, `sameSite=lax` cookies (`secure` in production)
 - `proxy.ts` only redirects; the real check (`getCurrentUser`) runs on the server for every page, action and API call
 - Every post query includes `user_id`, so one user can never read, edit or delete another user's posts (tested)
@@ -386,6 +401,7 @@ npm run check     # lint + typecheck + tests
 | `post-service.test.ts` | Streaming, saving, the daily limit, credit refund on AI errors and on Stop, owner-only edits |
 | `token.test.ts` | Session tokens reject other secrets, garbage and missing values |
 | `database.test.ts` | On real PostgreSQL (PGlite): 10 requests at once never exceed a limit of 3; every query is owner-scoped |
+| `password-reset.test.ts` | Reset links are hashed, single-use, expiring and rate-limited, and end every session |
 | `score.test.ts` | The post score rewards a well-shaped post and explains every failed check |
 | `profile.test.ts` | Profile input is trimmed and validated; an empty headline falls back to the default |
 | `writer-error.test.ts` | OpenAI errors map to clear codes (bad key, quota, model, unavailable); aborts pass through |
@@ -436,6 +452,7 @@ npm run check     # lint + typecheck + tests
 | `SESSION_SECRET must be at least 32 characters` | Generate one with `openssl rand -base64 32` and put it in `.env.local` |
 | The demo login does not work | It only exists without `DATABASE_URL`. With a real database, sign up instead |
 | Posts end with "(Demo mode: add OPENAI_API_KEY...)" | No OpenAI key is set, so the free demo writer is used. Add `OPENAI_API_KEY` |
+| No reset email arrives | Set `RESEND_API_KEY` and `EMAIL_FROM` (verified domain), then look for `user.reset_email_failed` in the logs |
 | Data disappears after a restart | You are on the in-memory PGlite fallback. Set `DATABASE_URL` |
 | `429` from `/api/generate` | The daily limit is reached. Raise `DAILY_POST_LIMIT` or wait until tomorrow (UTC) |
 | SSL error connecting to Neon or Supabase | Keep `?sslmode=require` at the end of the connection string |

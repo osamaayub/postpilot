@@ -12,6 +12,10 @@ const EnvSchema = z.object({
   DATABASE_URL: optional,
   OPENAI_API_KEY: optional,
   OPENAI_MODEL: z.string().default("gpt-5-mini"),
+  RESEND_API_KEY: optional,
+  EMAIL_FROM: optional.transform((v) => v ?? "PostPilot <onboarding@resend.dev>"),
+  APP_URL: optional.pipe(z.url({ protocol: /^https?$/, message: "APP_URL must start with https:// or http://" }).optional()),
+  VERCEL_PROJECT_PRODUCTION_URL: optional, // set by Vercel
   DAILY_POST_LIMIT: z.coerce.number().int().min(1).max(1000).default(10),
 });
 
